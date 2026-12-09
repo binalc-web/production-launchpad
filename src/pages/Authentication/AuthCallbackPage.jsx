@@ -6,6 +6,7 @@ import config from "@/config";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import {
   AUTH_CARD_COMPACT_CLASS,
   AUTH_CARD_WIDE_CLASS,
@@ -33,6 +34,8 @@ export default function AuthCallbackPage() {
   const [pendingDesktop, setPendingDesktop] = useState(null);
   const [connectingDesktop, setConnectingDesktop] = useState(false);
   const [consentError, setConsentError] = useState("");
+  // Kept when the plugin handoff fails so Try again can resend the same write key.
+  const [desktopRetry, setDesktopRetry] = useState(null);
 
   useEffect(() => {
     const oauthErr = searchParams.get("error");
@@ -73,10 +76,12 @@ export default function AuthCallbackPage() {
             const r = await completeDesktopConnect(client.id, pending.state, token, refreshToken);
             if (cancelled) return;
             if (r.error) {
+              setDesktopRetry({ clientId: client.id, state: pending.state, token });
               setPhase("error");
               setError(r.error);
               return;
             }
+            setDesktopRetry(null);
             setPhase("desktop_ok");
           }
           return;
@@ -127,6 +132,34 @@ export default function AuthCallbackPage() {
     navigate("/projects", { replace: true });
   };
 
+  const handleRetryDesktopConnect = async () => {
+    if (!desktopRetry) {
+      navigate("/login", { replace: true });
+      return;
+    }
+    setPhase("loading");
+    setError("");
+    const refreshToken = localStorage.getItem("cognito_refresh_token");
+    try {
+      const r = await completeDesktopConnect(
+        desktopRetry.clientId,
+        desktopRetry.state,
+        desktopRetry.token,
+        refreshToken,
+      );
+      if (r.error) {
+        setPhase("error");
+        setError(r.error);
+        return;
+      }
+      setDesktopRetry(null);
+      setPhase("desktop_ok");
+    } catch {
+      setPhase("error");
+      setError(`Failed to connect to ${desktopReturnLabel}.`);
+    }
+  };
+
   if (phase === "desktop_confirm") {
     return (
       <DesktopConnectConsent
@@ -161,20 +194,33 @@ export default function AuthCallbackPage() {
       <div className={AUTH_PAGE_SHELL_CLASS}>
         <Card className={AUTH_CARD_WIDE_CLASS}>
           <CardHeader>
-            <CardTitle className="text-xl text-destructive">Sign-in failed</CardTitle>
-            <CardDescription>Something went wrong.</CardDescription>
+            <CardTitle className="text-xl text-destructive">
+              {desktopRetry?.clientId === "figma" ? "Figma screens didn't load" : "Sign-in failed"}
+            </CardTitle>
+            <CardDescription>
+              {desktopRetry
+                ? `Try again, or go back and sign in again from ${desktopReturnLabel}.`
+                : "Something went wrong."}
+            </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <Alert variant="destructive">
               <AlertDescription>{error}</AlertDescription>
             </Alert>
-            <button
-              type="button"
-              className="text-sm text-primary underline"
-              onClick={() => navigate("/login", { replace: true })}
-            >
-              Back to login
-            </button>
+            <div className="flex flex-col gap-2">
+              {desktopRetry ? (
+                <Button type="button" onClick={() => void handleRetryDesktopConnect()}>
+                  Try again
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => navigate("/login", { replace: true })}
+              >
+                Back to login
+              </Button>
+            </div>
           </CardContent>
         </Card>
       </div>

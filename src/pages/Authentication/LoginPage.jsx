@@ -52,10 +52,32 @@ const LoginPage = () => {
     }
   }, [user, navigate]);
 
+  // FigCraft asks first (see handleApproveDesktopConnect). Figma and QA Automation connect on
+  // their own once someone is signed in; a hang or timeout leaves an error and Try again.
+  const connectDesktopSession = async () => {
+    const { state, client } = desktopOAuth;
+    if (!state || !client || client === "figcraft") return;
+    const token = localStorage.getItem("token");
+    if (!token || isTokenExpired(token)) {
+      setHasActiveSession(false);
+      return;
+    }
+    setConnectingDesktop(true);
+    setError("");
+    const refreshToken = localStorage.getItem("cognito_refresh_token");
+    try {
+      const result = await completeDesktopConnect(client, state, token, refreshToken);
+      if (result.error) setError(result.error);
+      else setDesktopDone(true);
+    } catch {
+      setError(desktopClientFor(client).failure);
+    } finally {
+      setConnectingDesktop(false);
+    }
+  };
+
   useEffect(() => {
     const { state, client } = desktopOAuth;
-    // FigCraft asks first (see handleApproveDesktopConnect); Figma and QA Automation connect on
-    // their own once someone is signed in.
     if (
       !state ||
       !client ||
@@ -66,31 +88,8 @@ const LoginPage = () => {
     ) {
       return;
     }
-    const token = localStorage.getItem("token");
-    if (!token || isTokenExpired(token)) {
-      setHasActiveSession(false);
-      return;
-    }
     autoConnectStartedRef.current = true;
-    setConnectingDesktop(true);
-    setError("");
-    const refreshToken = localStorage.getItem("cognito_refresh_token");
-    (async () => {
-      try {
-        const result = await completeDesktopConnect(client, state, token, refreshToken);
-        if (result.error) {
-          setError(result.error);
-          autoConnectStartedRef.current = false;
-        } else {
-          setDesktopDone(true);
-        }
-      } catch {
-        setError(desktopClientFor(client).failure);
-        autoConnectStartedRef.current = false;
-      } finally {
-        setConnectingDesktop(false);
-      }
-    })();
+    void connectDesktopSession();
   }, [desktopOAuth, hasActiveSession, desktopDone]);
 
   // FigCraft only: the person clicks Connect on the consent page.
@@ -200,25 +199,30 @@ const LoginPage = () => {
               <>
                 <CardTitle className="text-xl text-destructive">Could not connect</CardTitle>
                 <CardDescription>
-                  Try closing this tab and sign in again from {desktopReturnLabel}.
+                  Try again below, or close this tab and sign in again from {desktopReturnLabel}.
                 </CardDescription>
               </>
             ) : (
               <>
-                <div className="mb-4 flex justify-center">
-                  <Loader2 className="size-10 animate-spin text-primary" />
-                </div>
-                <CardTitle className="text-xl">Connecting {desktopReturnLabel}…</CardTitle>
+                <CardTitle className="text-xl">Connect {desktopReturnLabel}</CardTitle>
+                <CardDescription>
+                  Finish connecting so {desktopReturnLabel} can load your screens.
+                </CardDescription>
               </>
             )}
           </CardHeader>
-          {error && (
-            <CardContent className="px-0 pt-2">
-              <Alert variant="destructive" className="rounded-lg">
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
+          {!connectingDesktop ? (
+            <CardContent className="px-0 pt-2 space-y-3">
+              {error ? (
+                <Alert variant="destructive" className="rounded-lg">
+                  <AlertDescription>{error}</AlertDescription>
+                </Alert>
+              ) : null}
+              <Button type="button" className="w-full" onClick={() => void connectDesktopSession()}>
+                {error ? "Try again" : `Connect ${desktopReturnLabel}`}
+              </Button>
             </CardContent>
-          )}
+          ) : null}
         </Card>
       </div>
     );

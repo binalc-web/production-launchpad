@@ -13,6 +13,10 @@ import {
 } from "../lib/previewDesktopControlSocket.js";
 import { isApiConnectionError } from "../utils/apiErrors.js";
 import { createTtlCache } from "../lib/ttlCache.js";
+import {
+  FIGMA_PLUGIN_COMPLETE_TIMEOUT_MS,
+  postFigmaPluginComplete,
+} from "../lib/figmaPluginConnect.util.js";
 
 /** Client-link reads are stakeholder-scoped: default to the verified email in storage. */
 function resolveClientLinkEmail(explicit) {
@@ -355,19 +359,21 @@ api.interceptors.response.use(
   },
 );
 
-/** Call after login when opened by Figma plugin (URL has ?state=writeKey). Tells backend to associate token with writeKey so plugin poll gets it. */
+/**
+ * Call after login when opened by Figma plugin (URL has ?state=writeKey).
+ * Associates the new session token with the write key so the plugin can stop
+ * polling and load screens. Bounded so a stuck sync cannot spin for hours.
+ */
 export const figmaComplete = async (state, access_token, refresh_token) => {
-  try {
-    const body = { state, access_token };
-    if (typeof refresh_token === "string" && refresh_token.trim()) {
-      body.refresh_token = refresh_token.trim();
-    }
-    const response = await axios.post(`${API_URL}/api/figma/complete`, body);
-    return response.data;
-  } catch (error) {
-    const data = error.response?.data || {};
-    return { error: data.error || "Failed to complete Figma login" };
-  }
+  return postFigmaPluginComplete(
+    (body, config) => axios.post(`${API_URL}/api/figma/complete`, body, config),
+    {
+      state,
+      accessToken: access_token,
+      refreshToken: refresh_token,
+      timeoutMs: FIGMA_PLUGIN_COMPLETE_TIMEOUT_MS,
+    },
+  );
 };
 
 /** Call after login when opened by Preview Desktop (?state=writeKey&client=preview-desktop). */
