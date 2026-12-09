@@ -28,17 +28,67 @@ export function normalizePreviewDesktopControl(payload) {
 
 /**
  * Website chat stays blocked only while someone else still holds preview control.
- * A successful Take control (`viewerHasControl`) or the same hold we just released
- * must not grey out the composer — including when a stale poll still says active.
+ * After Take control, stamps in `ownedTakenAts` (the hold we released and the hold
+ * the server assigned us) must not grey out the composer, even if a stale poll
+ * still says active. A later stamp means someone else took the session again.
  *
  * @param {ReturnType<typeof normalizePreviewDesktopControl>} control
- * @param {{ viewerHasControl?: boolean, releasedTakenAt?: string | null }} [opts]
+ * @param {{ viewerHasControl?: boolean, releasedTakenAt?: string | null, ownedTakenAts?: Set<string | null> }} [opts]
  */
 export function shouldBlockChatForPreviewControl(control, opts = {}) {
   if (!control?.active) return false;
   if (opts.viewerHasControl || control.heldByMe) return false;
+  if (opts.ownedTakenAts?.has(control.takenAt ?? null)) return false;
   if (opts.releasedTakenAt !== undefined && control.takenAt === opts.releasedTakenAt) return false;
   return true;
+}
+
+/**
+ * Stamps that belong to the viewer after a successful Take control.
+ * @param {string | null | undefined} previousTakenAt
+ * @param {unknown} response
+ * @returns {Set<string | null>}
+ */
+export function ownedTakenAtsAfterTakeControl(previousTakenAt, response) {
+  const owned = new Set();
+  owned.add(previousTakenAt ?? null);
+  const next = normalizePreviewDesktopControl(response);
+  if (next?.takenAt) owned.add(next.takenAt);
+  return owned;
+}
+
+/**
+ * Fold one control snapshot into the Take control state machine.
+ * While `phase` is `owned`, every stamp we see is ours — a refresh that still
+ * says active must not pause chat. After the hold drops (`idle`), only those
+ * stamps stay unblocked; a new stamp pauses chat again.
+ *
+ * @param {Iterable<string | null> | null | undefined} ownedTakenAts
+ * @param {unknown} payload
+ * @param {"foreign" | "owned" | "idle"} [phase]
+ */
+export function absorbOwnedPreviewControl(ownedTakenAts, payload, phase = "foreign") {
+  const owned = new Set(ownedTakenAts || []);
+  const control = normalizePreviewDesktopControl(payload);
+  if (phase === "owned") {
+    owned.add(control?.takenAt ?? null);
+    return {
+      phase: control?.active ? "owned" : "idle",
+      ownedTakenAts: owned,
+      blockChat: false,
+      control,
+    };
+  }
+  if (control?.heldByMe || owned.has(control?.takenAt ?? null)) {
+    return { phase, ownedTakenAts: owned, blockChat: false, control };
+  }
+  const blockChat = Boolean(control?.active);
+  return {
+    phase: blockChat ? "foreign" : "idle",
+    ownedTakenAts: owned,
+    blockChat,
+    control,
+  };
 }
 
 /**

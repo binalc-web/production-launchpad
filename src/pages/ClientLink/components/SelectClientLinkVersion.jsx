@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { switchProjectVersion } from "@/api";
 import { toast } from "sonner";
 import {
@@ -13,6 +13,11 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { cn, formatProjectVersionLabel } from "@/lib/utils";
 import { isReleaseEffectivelyLocked } from "@/lib/backendAgentStatus";
+import {
+  clientLinkRevisionSelectValue,
+  isClientLinkRevisionOptionDisabled,
+  isClientLinkRevisionSelectDisabled,
+} from "@/lib/clientLinkSessionControl.util";
 import { Label } from "@/components/ui/label";
 import { Lock, Unlock } from "lucide-react";
 
@@ -29,9 +34,12 @@ export function SelectClientLinkVersion({
   darkTrigger = false,
   controlsDisabled = false,
   controlsDisabledHint = "",
+  /** Version currently shown in the preview. Past revisions stay selectable. */
+  selectedVersionId = null,
 }) {
   const [switching, setSwitching] = useState(false);
   const [selectedValue, setSelectedValue] = useState("");
+  const switchGenerationRef = useRef(0);
 
   const hiddenReleaseStatuses = new Set(["draft", "skip"]);
 
@@ -82,6 +90,7 @@ export function SelectClientLinkVersion({
   const handleValueChange = async (versionId) => {
     if (!versionId || !projectId) return;
     const versionObj = getVersionById(versionId);
+    if (isClientLinkRevisionOptionDisabled(versionObj)) return;
     const rel = getReleaseByVersionId(versionId);
     const versionLabel = versionObj ? formatProjectVersionLabel(versionObj.version) : "version";
     const previewToastLabel =
@@ -91,10 +100,13 @@ export function SelectClientLinkVersion({
           ? getVersionLabel(versionObj)
           : versionLabel;
 
+    const generation = switchGenerationRef.current + 1;
+    switchGenerationRef.current = generation;
     try {
       setSwitching(true);
       setSelectedValue(versionId);
       const result = await switchProjectVersion(projectId, Number(versionId), false);
+      if (generation !== switchGenerationRef.current) return;
       toast.success(`${previewToastLabel} preview ready`, {
         position: "bottom-right",
       });
@@ -106,15 +118,26 @@ export function SelectClientLinkVersion({
         live: result?.live === true,
       });
     } catch (err) {
+      if (generation !== switchGenerationRef.current) return;
       const msg =
         (typeof err === "object" && err && (err.error || err.message)) ||
         "Failed to switch version";
       toast.error(String(msg));
       setSelectedValue(activeVersionId ? String(activeVersionId) : "");
     } finally {
-      setSwitching(false);
+      if (generation === switchGenerationRef.current) setSwitching(false);
     }
   };
+
+  const selectValue = clientLinkRevisionSelectValue({
+    selectedValue,
+    selectedVersionId,
+    activeVersionId,
+  });
+  const revisionSelectDisabled = isClientLinkRevisionSelectDisabled({
+    switching,
+    controlsDisabled,
+  });
 
   const hasAnyVersions = visibleReleases.some(
     (r) => Array.isArray(r.versions) && r.versions.length > 0,
@@ -141,13 +164,15 @@ export function SelectClientLinkVersion({
       {!compact && !darkTrigger && <Label>{selectLabel}</Label>}
       {compact && darkTrigger && <Label className="text-sm text-slate-700">{selectLabel}</Label>}
       <Select
-        value={selectedValue || (activeVersionId ? String(activeVersionId) : "")}
+        value={selectValue}
         onValueChange={handleValueChange}
-        disabled={switching || controlsDisabled}
-        title={controlsDisabled ? controlsDisabledHint : undefined}
+        disabled={revisionSelectDisabled}
         className={compact ? "min-w-0 w-fit max-w-full" : "w-full"}
       >
-        <SelectTrigger className={triggerClassName}>
+        <SelectTrigger
+          className={triggerClassName}
+          title={controlsDisabled ? controlsDisabledHint : undefined}
+        >
           {switching ? (
             <span className="flex items-center gap-2">
               <Spinner className="size-4" />
@@ -156,7 +181,7 @@ export function SelectClientLinkVersion({
           ) : (
             <SelectValue placeholder="Select version to preview">
               {(() => {
-                const currentId = selectedValue || (activeVersionId ? String(activeVersionId) : "");
+                const currentId = selectValue || "";
                 if (!currentId) return null;
                 const version = getVersionById(currentId);
                 const release = getReleaseByVersionId(currentId);
@@ -196,19 +221,22 @@ export function SelectClientLinkVersion({
                     <Unlock className="w-4 h-4 text-green-500" />
                   )}
                 </div>
-                {versions.map((version) => (
-                  <SelectItem
-                    key={version.id}
-                    value={String(version.id)}
-                    className={cn(
-                      version.isActive &&
-                        "bg-primary text-primary-foreground focus:bg-primary focus:text-primary-foreground ",
-                    )}
-                  >
-                    {getFullVersionOptionLabel(release, version)}
-                    {version.isActive && " (Active)"}
-                  </SelectItem>
-                ))}
+                {versions.map((version) => {
+                  if (isClientLinkRevisionOptionDisabled(version)) return null;
+                  return (
+                    <SelectItem
+                      key={version.id}
+                      value={String(version.id)}
+                      className={cn(
+                        version.isActive &&
+                          "bg-primary text-primary-foreground focus:bg-primary focus:text-primary-foreground ",
+                      )}
+                    >
+                      {getFullVersionOptionLabel(release, version)}
+                      {version.isActive && " (Active)"}
+                    </SelectItem>
+                  );
+                })}
               </SelectGroup>
             );
           })}

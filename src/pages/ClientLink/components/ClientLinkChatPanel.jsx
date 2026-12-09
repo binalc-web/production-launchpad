@@ -723,6 +723,8 @@ export const ClientLinkChatPanel = React.memo(function ClientLinkChatPanel({
   /** When set, show guided next steps instead of the composer (e.g. post-lock). */
   chatBlockedReason = null,
   isLocked,
+  /** Hand chat back to the live release after Take control (past revisions stay inspectable). */
+  onTakeControl,
   backendPlanAgentRunning = false,
   releaseBackgroundAgentBlock = null,
   isOpen,
@@ -2572,6 +2574,7 @@ export const ClientLinkChatPanel = React.memo(function ClientLinkChatPanel({
             <PreviewDesktopControlBanner
               projectId={projectId}
               onHeldChange={setDesktopControlHeld}
+              onTakeControl={onTakeControl}
             />
           ) : null}
           {!showMainChatUi && (
@@ -2627,9 +2630,23 @@ export const ClientLinkChatPanel = React.memo(function ClientLinkChatPanel({
             />
           ) : null}
           {showMainChatUi && isLocked && !chatBlockedReason ? (
-            <p className="m-4 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-3 text-xs leading-relaxed text-destructive">
-              This release is locked. Please switch to an active release to continue using the chat.
-            </p>
+            <div className="m-4 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-3 text-xs leading-relaxed text-destructive">
+              <p>
+                This release is locked. Take control to hand chat back to the live release. You can
+                keep inspecting earlier revisions with the version menu.
+              </p>
+              {onTakeControl ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="mt-2"
+                  onClick={onTakeControl}
+                >
+                  Take control
+                </Button>
+              ) : null}
+            </div>
           ) : null}
           {showMainChatUi && !isLocked && backendPlanAgentRunning && (
             <p className="m-4 rounded-lg border border-amber-200/80 bg-amber-50/90 px-3 py-3 text-xs leading-relaxed text-amber-950">

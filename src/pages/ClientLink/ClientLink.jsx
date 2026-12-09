@@ -20,6 +20,7 @@ import {
   uploadPreviewScreen,
 } from "@/api";
 import { getLatestPriorBaseline } from "@/lib/releaseLifecycle";
+import { chatReleaseIdAfterTakeControl } from "@/lib/clientLinkSessionControl.util";
 import { UNTRUSTED_PREVIEW_IFRAME_SANDBOX } from "@/lib/embedPreviewSandbox.constants";
 import { normalizeReleaseStatus } from "@/lib/releasePresentation";
 import { watchClientLinkAgentStream } from "@/lib/clientLinkAgentStream";
@@ -640,6 +641,14 @@ export const ClientLink = () => {
 
   const effectiveReleaseLocked =
     String(effectiveReleaseForChat?.status ?? "").toLowerCase() === "locked";
+
+  const handleTakeChatControl = useCallback(() => {
+    const liveId = chatReleaseIdAfterTakeControl(releases);
+    setPreviewContextReleaseId(liveId);
+    if (liveId == null) {
+      toast.message("Chat stays paused until a release is active with a live revision.");
+    }
+  }, [releases]);
 
   const releaseBackgroundAgentBlock = React.useMemo(
     () => getReleaseBackgroundAgentBlock(effectiveReleaseForChat),
@@ -5676,6 +5685,7 @@ export const ClientLink = () => {
                 <SelectClientLinkVersion
                   release={releases}
                   projectId={publicProject?.id}
+                  selectedVersionId={previewMeta?.versionId ?? null}
                   controlsDisabled={backendPlanAgentRunning}
                   controlsDisabledHint={BACKEND_PLAN_AGENT_CONTROLS_DISABLED_HINT}
                   onSwitched={({ releaseId: rid, versionId }) => {
@@ -6199,6 +6209,7 @@ export const ClientLink = () => {
       hasActiveVersion={hasActiveVersion}
       chatBlockedReason={effectiveChatBlockedReason}
       isLocked={effectiveReleaseLocked}
+      onTakeControl={handleTakeChatControl}
       backendPlanAgentRunning={backendPlanAgentRunning}
       releaseBackgroundAgentBlock={releaseBackgroundAgentBlock}
       isOpen={chatOpen}

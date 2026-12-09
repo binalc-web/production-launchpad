@@ -5,7 +5,9 @@ import {
   clientLinkRevisionSelectValue,
   isClientLinkRevisionOptionDisabled,
   isClientLinkRevisionSelectDisabled,
+  absorbOwnedPreviewControl,
   normalizePreviewDesktopControl,
+  ownedTakenAtsAfterTakeControl,
   shouldBlockChatForPreviewControl,
 } from "../src/lib/clientLinkSessionControl.util.js";
 
@@ -28,14 +30,50 @@ test("take control does not keep website chat blocked on a stale hold", () => {
     false,
   );
   assert.equal(shouldBlockChatForPreviewControl({ ...held, heldByMe: true }), false);
+  const owned = ownedTakenAtsAfterTakeControl(held.takenAt, {
+    active: true,
+    takenAt: "2026-12-09T09:05:00.000Z",
+    heldByMe: true,
+  });
   assert.equal(
     shouldBlockChatForPreviewControl(
       { ...held, takenAt: "2026-12-09T09:05:00.000Z" },
-      { releasedTakenAt: held.takenAt },
+      { ownedTakenAts: owned },
+    ),
+    false,
+  );
+  assert.equal(
+    shouldBlockChatForPreviewControl(
+      { ...held, takenAt: "2026-12-09T09:10:00.000Z" },
+      { releasedTakenAt: held.takenAt, ownedTakenAts: owned },
     ),
     true,
   );
   assert.equal(shouldBlockChatForPreviewControl({ ...held, active: false }), false);
+});
+
+test("a refresh after take control does not pause chat again", () => {
+  const previous = "2026-12-09T09:00:00.000Z";
+  const owned = ownedTakenAtsAfterTakeControl(previous, { active: true, takenAt: previous });
+  const stale = absorbOwnedPreviewControl(owned, { active: true, takenAt: previous }, "owned");
+  assert.equal(stale.blockChat, false);
+  assert.equal(stale.phase, "owned");
+  const dropped = absorbOwnedPreviewControl(stale.ownedTakenAts, { active: false, takenAt: previous }, stale.phase);
+  assert.equal(dropped.blockChat, false);
+  assert.equal(dropped.phase, "idle");
+  const replay = absorbOwnedPreviewControl(
+    dropped.ownedTakenAts,
+    { active: true, takenAt: previous },
+    dropped.phase,
+  );
+  assert.equal(replay.blockChat, false);
+  const someoneElse = absorbOwnedPreviewControl(
+    replay.ownedTakenAts,
+    { active: true, takenAt: "2026-12-09T10:00:00.000Z" },
+    replay.phase,
+  );
+  assert.equal(someoneElse.blockChat, true);
+  assert.equal(someoneElse.phase, "foreign");
 });
 
 test("take control unwraps a nested control payload and hands chat to the live release", () => {
