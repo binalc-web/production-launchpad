@@ -100,10 +100,10 @@ export function ChatMessageQueuePanel({
                     className="h-7 px-2 text-[11px]"
                     disabled={mutating || dispatching}
                     onClick={() => onSteer(item.id)}
-                    aria-label="Steer into the running turn"
+                    aria-label="Send now"
                     title="Send this message into the turn that is already running"
                   >
-                    Steer
+                    Send now
                   </Button>
                 ) : null}
                 <Button

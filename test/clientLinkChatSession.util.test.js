@@ -508,6 +508,52 @@ test("a scratch stream does not clobber an in-flight chat turn stream", () => {
   assert.equal(s.stream.key, "7");
 });
 
+test("a later task stream on the same turn replaces the previous task", () => {
+  let s = reduce(initialChatSessionState, { type: "turn", turn: turn(7, "running", 1) });
+  s = reduce(s, {
+    type: "stream",
+    stream: { key: "7:task1", messageId: 7, text: "task one", timeline: [] },
+    receivedAt: 10,
+  });
+  s = reduce(s, {
+    type: "stream",
+    stream: { key: "7:task2", messageId: 7, text: "", timeline: [] },
+    receivedAt: 15,
+  });
+  assert.equal(s.stream.text, "task one", "empty task snapshot must not wipe live text");
+  s = reduce(s, {
+    type: "stream",
+    stream: { key: "7:task2", messageId: 7, text: "task two", timeline: [] },
+    receivedAt: 20,
+  });
+  assert.equal(s.stream.text, "task two");
+  assert.equal(selectLiveStream(s)?.text, "task two");
+});
+
+test("Send now stream for a queued follow-up replaces the previous in-flight turn", () => {
+  let s = reduce(initialChatSessionState, { type: "turn", turn: turn(7, "running", 1) });
+  s = reduce(s, {
+    type: "stream",
+    stream: { key: "7", messageId: 7, text: "still on first", timeline: [] },
+    receivedAt: 10,
+  });
+  s = reduce(s, { type: "turn", turn: turn(8, "starting", 1) });
+  s = reduce(s, {
+    type: "stream",
+    stream: { key: "8", messageId: 8, text: "", timeline: [] },
+    receivedAt: 12,
+  });
+  assert.equal(s.stream.messageId, 7, "empty follow-up must not hide the running task");
+  s = reduce(s, {
+    type: "stream",
+    stream: { key: "8", messageId: 8, text: "second prompt", timeline: [] },
+    receivedAt: 20,
+  });
+  assert.equal(s.stream.messageId, 8);
+  assert.equal(selectLiveStream(s)?.text, "second prompt");
+  assert.equal(selectActiveTurn(s)?.messageId, 8);
+});
+
 test("activity survives the turn finishing and the reply landing", () => {
   let s = reduce(initialChatSessionState, { type: "turn", turn: turn(7, "running", 1) });
   s = reduce(s, { type: "activity", key: "7", entries: [entry("a", 1, "done")] });

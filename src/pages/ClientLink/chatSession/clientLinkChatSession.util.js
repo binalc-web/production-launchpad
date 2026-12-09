@@ -362,15 +362,44 @@ export function normalizeStream(raw, receivedAt) {
   };
 }
 
-/** Stream for a turn that already ended (or a different, older turn) is ignored. */
+function streamHasVisibleBody(stream) {
+  if (!stream) return false;
+  if (typeof stream.text === "string" && stream.text.trim()) return true;
+  if (Array.isArray(stream.timeline) && stream.timeline.length > 0) return true;
+  return typeof stream.label === "string" && stream.label.trim().length > 0;
+}
+
+/**
+ * Stream for a turn that already ended (or a different, older turn) is ignored.
+ * A later task on the same turn, or a queued follow-up that already has output
+ * while the previous turn is still marked in flight, replaces the live stream.
+ * Otherwise multi-task prompts and Send now stay stuck on the first task.
+ */
 function acceptStream(state, stream) {
   if (!stream) return state.stream;
   const turn = stream.messageId != null ? state.turns[stream.messageId] : null;
   if (turn && isTurnTerminal(turn.phase)) return state.stream;
   const cur = state.stream;
-  if (cur && cur.key === stream.key && stream.ts < cur.ts) return cur;
+  if (!cur) return stream;
+  if (cur.key === stream.key && stream.ts < cur.ts) return cur;
+
+  const sameTurn =
+    stream.messageId != null && cur.messageId != null && stream.messageId === cur.messageId;
+  if (sameTurn) {
+    if (stream.ts < cur.ts) return cur;
+    if (!streamHasVisibleBody(stream) && streamHasVisibleBody(cur)) return cur;
+    return stream;
+  }
+
+  const newerTurn =
+    stream.messageId != null && cur.messageId != null && stream.messageId > cur.messageId;
+  if (newerTurn) {
+    const prevLive = isTurnInFlight(state.turns[cur.messageId]?.phase);
+    if (prevLive && !streamHasVisibleBody(stream)) return cur;
+    return stream;
+  }
+
   if (
-    cur &&
     cur.key !== stream.key &&
     cur.messageId != null &&
     isTurnInFlight(state.turns[cur.messageId]?.phase)

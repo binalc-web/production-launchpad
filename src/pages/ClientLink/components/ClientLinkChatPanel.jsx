@@ -33,10 +33,13 @@ import { ClientLinkTurnActivity } from "./ClientLinkTurnActivity";
 import { PreviewDesktopControlBanner } from "./PreviewDesktopControlBanner";
 import { useAgentTurnElapsed } from "@/hooks/useAgentTurnElapsed";
 import {
+  formatChatQueueSteerFailure,
   formatQueuedSendToast,
   isQueuedChatSendResult,
+  recoverSendAfterLongRunningConflict,
   shouldRefreshTranscriptForQueueChange,
 } from "@/lib/chatMessageQueue.util";
+import { shouldRecoverClientLinkSendAfterFollowupError } from "@/lib/clientLinkAgentTurnSettlement";
 import { buildAgentProgressStatusLine } from "@/lib/clientLinkAgentTurnTimer";
 import { readPreviewRefreshMode } from "@/lib/clientLinkPostTurnPreview.util";
 import { getCursorModelLabel } from "@/constants/cursorModelCatalog";
@@ -1146,10 +1149,12 @@ export const ClientLinkChatPanel = React.memo(function ClientLinkChatPanel({
       void refreshTranscript().catch(() => {});
     }, [refreshTranscript]),
     onSteerFailed: useCallback((err) => {
-      const message =
-        (err && typeof err === "object" && (err.error || err.message)) ||
-        "Could not steer this message. It stays in the queue.";
-      toast.error(String(message));
+      const failure = formatChatQueueSteerFailure(err);
+      if (failure.deferred) {
+        toast.message(failure.message);
+        return;
+      }
+      toast.error(failure.message);
     }, []),
     onCancelFailed: useCallback((err) => {
       const message =
@@ -2044,6 +2049,7 @@ export const ClientLinkChatPanel = React.memo(function ClientLinkChatPanel({
       onStagedChatReplacementImageChange(null);
       onStagedChatReferenceImagesChange([]);
       setStagedChatReferencePdfs([]);
+      const sentAtMs = Date.now();
 
       try {
         startDispatchWatch();
@@ -2078,6 +2084,25 @@ export const ClientLinkChatPanel = React.memo(function ClientLinkChatPanel({
         if (followupMode !== "plan") setComposerMode("agent");
         return { ok: true };
       } catch (e) {
+        // A long turn often accepts the follow-up (queue or live run) and then
+        // the HTTP call times out or returns busy. Confirm before showing an error.
+        const recovered = await recoverSendAfterLongRunningConflict({
+          error: e,
+          text,
+          sentAtMs,
+          loadQueue: () => messageQueue.reload({ silent: true }),
+          loadStatus: () =>
+            clientLinkFetchAgentStatus(projectSlug, rid, { clientEmail: identityEmail }),
+          loadRows: () => refreshTranscript(),
+          recoverAccepted: shouldRecoverClientLinkSendAfterFollowupError,
+        });
+        if (recovered?.queued) {
+          toast.success(formatQueuedSendToast(recovered));
+          return { ok: true, queued: true };
+        }
+        if (recovered?.accepted) {
+          return { ok: true };
+        }
         if (!isOverrideSend) {
           setChatInput((prev) => (prev.trim() ? prev : userPart));
           if (pickedSnapshot) onPickedElementContextChange(pickedSnapshot);
@@ -2114,6 +2139,7 @@ export const ClientLinkChatPanel = React.memo(function ClientLinkChatPanel({
       requestForceChatScrollToBottom,
       jiraMention,
       messageQueue,
+      refreshTranscript,
       submitChatRequest,
       addNote,
       startDispatchWatch,
@@ -2857,25 +2883,31 @@ export const ClientLinkChatPanel = React.memo(function ClientLinkChatPanel({
                       </>
                     }
                     toolbarRight={
-                      showStopButton ? (
-                        <ComposerStopButton
-                          onClick={() => void handleStopGeneration()}
-                          disabled={!canMutateChat}
-                          size="sm"
-                          showPulse={false}
-                        />
-                      ) : voiceMode ? null : (
-                        <Button
-                          type="button"
-                          size="icon"
-                          disabled={!canMutateChat || composerDisabled}
-                          className={cn(PLATFORM_PROMPT_BOX_SEND_BTN, "h-8 w-8")}
-                          aria-label="Send message"
-                          onClick={() => void handleSendChat()}
-                        >
-                          <ArrowUp className="size-3.5" strokeWidth={2.5} aria-hidden />
-                        </Button>
-                      )
+                      <div className="flex items-center gap-1.5">
+                        {showStopButton ? (
+                          <ComposerStopButton
+                            onClick={() => void handleStopGeneration()}
+                            disabled={!canMutateChat}
+                            size="sm"
+                            showPulse={false}
+                          />
+                        ) : null}
+                        {voiceMode ? null : (
+                          <Button
+                            type="button"
+                            size="icon"
+                            disabled={!canMutateChat || composerDisabled}
+                            className={cn(PLATFORM_PROMPT_BOX_SEND_BTN, "h-8 w-8")}
+                            aria-label={showStopButton ? "Queue message" : "Send message"}
+                            title={
+                              showStopButton ? "Queue this message until the agent can take it" : undefined
+                            }
+                            onClick={() => void handleSendChat()}
+                          >
+                            <ArrowUp className="size-3.5" strokeWidth={2.5} aria-hidden />
+                          </Button>
+                        )}
+                      </div>
                     }
                   >
                     {voiceMode ? (

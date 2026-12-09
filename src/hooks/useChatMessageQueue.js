@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   isChatQueueCancelAlreadyGoneError,
+  isChatQueueTransientSendError,
   isDispatchingChatQueueItem,
+  isQueueItemPresent,
 } from "../lib/chatMessageQueue.util";
 
 /**
@@ -47,8 +49,8 @@ export function useChatMessageQueue({
         setItems(next);
         return next;
       } catch {
-        setItems([]);
-        return [];
+        // A blip during a long turn must not wipe the queue the user is watching.
+        return null;
       } finally {
         if (!silent) setLoading(false);
       }
@@ -122,12 +124,26 @@ export function useChatMessageQueue({
         applyItems(data);
         onItemSteered?.();
       } catch (err) {
+        // Send now raced dispatch (already gone) or the POST timed out after the
+        // server accepted it. If the row is no longer queued, the send landed.
+        if (isChatQueueCancelAlreadyGoneError(err)) {
+          await reload({ silent: true });
+          onItemSteered?.();
+          return;
+        }
+        if (isChatQueueTransientSendError(err)) {
+          const next = await reload({ silent: true });
+          if (next && !isQueueItemPresent(next, id)) {
+            onItemSteered?.();
+            return;
+          }
+        }
         onSteerFailed?.(err);
       } finally {
         setMutating(false);
       }
     },
-    [applyItems, enabled, mutating, onItemSteered, onSteerFailed, steerQueueItem],
+    [applyItems, enabled, mutating, onItemSteered, onSteerFailed, reload, steerQueueItem],
   );
 
   return {

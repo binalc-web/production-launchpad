@@ -1,10 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  findQueuedItemForSend,
+  formatChatQueueSteerFailure,
   formatQueuedSendToast,
   isChatQueueCancelAlreadyGoneError,
+  isChatQueueTransientSendError,
   isQueuedChatSendResult,
   isWaitingQueuedChatStatus,
+  recoverSendAfterLongRunningConflict,
   shouldReconnectAfterQueueChange,
   shouldRefreshTranscriptForQueueChange,
   shouldRenderChatMessageQueuePanel,
@@ -82,6 +86,89 @@ test("shouldRefreshTranscriptForQueueChange when a queued prompt starts sending 
     ),
     true,
   );
+});
+
+test("isChatQueueTransientSendError covers busy, blocked, and timeout sends", () => {
+  assert.equal(isChatQueueTransientSendError({ response: { status: 409 } }), true);
+  assert.equal(isChatQueueTransientSendError({ code: "CHAT_AGENT_BUSY" }), true);
+  assert.equal(
+    isChatQueueTransientSendError({ response: { data: { error: "Follow-up blocked." } } }),
+    true,
+  );
+  assert.equal(isChatQueueTransientSendError({ code: "ECONNABORTED", message: "timeout" }), true);
+  assert.equal(isChatQueueTransientSendError({ response: { status: 400 } }), false);
+  assert.equal(isChatQueueTransientSendError({ response: { status: 404 } }), false);
+});
+
+test("formatChatQueueSteerFailure keeps a busy Send now in the queue", () => {
+  assert.deepEqual(formatChatQueueSteerFailure({ response: { status: 409 } }), {
+    deferred: true,
+    message: "Still queued. It will send when the agent finishes this turn.",
+  });
+  assert.equal(
+    formatChatQueueSteerFailure({ message: "Request failed with status code 500" }).deferred,
+    false,
+  );
+  assert.match(
+    formatChatQueueSteerFailure({ response: { data: { error: "Queue is closed." } } }).message,
+    /Queue is closed/,
+  );
+});
+
+test("recoverSendAfterLongRunningConflict treats a landed queue row as success", async () => {
+  const calls = [];
+  const result = await recoverSendAfterLongRunningConflict({
+    error: { response: { status: 409, data: { code: "CHAT_AGENT_BUSY" } } },
+    text: "Tighten the header spacing",
+    loadQueue: async () => {
+      calls.push("queue");
+      return [
+        {
+          id: 9,
+          text: "Tighten the header spacing",
+          queueStatus: "queued",
+          queuePosition: 1,
+        },
+      ];
+    },
+  });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(result, { queued: true, queuePosition: 1, queuedCount: 1 });
+});
+
+test("recoverSendAfterLongRunningConflict accepts a follow-up the status already shows", async () => {
+  const sentAt = Date.now();
+  const result = await recoverSendAfterLongRunningConflict({
+    error: { code: "ECONNABORTED", message: "timeout of 60000ms exceeded" },
+    text: "Remove avatar",
+    sentAtMs: sentAt,
+    loadQueue: async () => [],
+    loadStatus: async () => ({
+      busy: true,
+      generationState: "running",
+      generationRequestId: "srv-req-1",
+    }),
+    loadRows: async () => [
+      {
+        role: "user",
+        text: "Remove avatar",
+        createdAt: new Date(sentAt + 500).toISOString(),
+      },
+    ],
+    recoverAccepted: (st, opts) =>
+      Boolean(st?.generationRequestId) && opts.lastUserRow?.text === opts.sentText,
+  });
+  assert.deepEqual(result, { accepted: true });
+});
+
+test("findQueuedItemForSend matches id before text", () => {
+  const items = [
+    { id: 2, text: "other" },
+    { id: 4, content: "same words" },
+  ];
+  assert.equal(findQueuedItemForSend(items, { messageId: 4, text: "missing" })?.id, 4);
+  assert.equal(findQueuedItemForSend(items, { text: "same words" })?.id, 4);
+  assert.equal(findQueuedItemForSend(items, { text: "nope" }), null);
 });
 
 test("shouldReconnectAfterQueueChange only when the queue empties", () => {

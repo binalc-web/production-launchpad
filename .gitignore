@@ -49,3 +49,4 @@ core.*
 # Launchpad agent artifacts (do not commit)
 !/.launchpad/migrate-screen-inventory.json
 /launchpad-qa/
+/.cursor/hooks/.deny-all-git
