@@ -6,6 +6,10 @@ import {
   forceReleasePreviewDesktopControl,
   openPreviewDesktopControlSocket,
 } from "@/api";
+import {
+  normalizePreviewDesktopControl,
+  shouldBlockChatForPreviewControl,
+} from "@/lib/clientLinkSessionControl.util";
 
 /**
  * Shows who holds Preview Desktop control and while it is held.
